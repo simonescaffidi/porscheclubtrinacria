@@ -136,6 +136,10 @@ async function eventiDaiPost(usati) {
     limit: 50,
   });
   const out = [];
+  console.log(`[FB] post letti: ${(j.data || []).length}; primi: ${(j.data || []).slice(0, 3).map((p) => {
+    const a = (p.attachments && p.attachments.data && p.attachments.data[0]) || {};
+    return `${a.type || '-'}:${((a.subattachments && a.subattachments.data) || []).length}`;
+  }).join(', ')}`);
   for (const p of j.data || []) {
     const att = (p.attachments && p.attachments.data && p.attachments.data[0]) || {};
     const sub = (att.subattachments && att.subattachments.data) || [];
@@ -173,6 +177,7 @@ async function aggiorna() {
     try {
       const eventi = await caricaAlbum();
       stato = { eventi, aggiornato: new Date(), errore: null };
+      console.log(`[FB] eventi caricati: ${eventi.length}`);
       for (const f of ascoltatori) f(eventi);
     } catch (e) {
       stato.errore = e.message;
