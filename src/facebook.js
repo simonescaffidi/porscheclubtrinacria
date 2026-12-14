@@ -119,7 +119,46 @@ async function caricaAlbum() {
       fbId: a.id,
     });
   }
+  // post con tante foto (pubblicati come post e non come album): diventano eventi anche loro
+  try {
+    for (const ev of await eventiDaiPost(usati)) eventi.push(ev);
+  } catch (e) {
+    alert('post-facebook', e, { istruzioni: 'Gli album vengono mostrati comunque; mancano solo i post con foto.' });
+  }
   return eventi.sort((x, y) => (!x.date) - (!y.date) || y.date.localeCompare(x.date));
+}
+
+// Post della pagina con almeno MIN_FOTO foto: il titolo è la prima riga del testo del post
+const MIN_FOTO = 5;
+async function eventiDaiPost(usati) {
+  const j = await graph(`${PAGE_ID}/posts`, {
+    fields: 'id,message,created_time,permalink_url,attachments{type,media,subattachments.limit(100){type,media}}',
+    limit: 50,
+  });
+  const out = [];
+  for (const p of j.data || []) {
+    const att = (p.attachments && p.attachments.data && p.attachments.data[0]) || {};
+    const sub = (att.subattachments && att.subattachments.data) || [];
+    const foto = sub.filter((x) => x.type === 'photo' && x.media && x.media.image).map((x) => ({ t: x.media.image.src, f: x.media.image.src }));
+    if (foto.length < MIN_FOTO) continue;
+    const testo = (p.message || '').trim();
+    const prima = testo.split('\n')[0].trim() || 'Foto';
+    const { date, whenIt, whenEn, titolo } = analizzaNome(prima, p.created_time);
+    const data = date || p.created_time.slice(0, 10);
+    let slug = slugify(`${titolo} ${data.slice(0, 7)}`);
+    if (usati.has(slug)) continue; // già presente come album
+    usati.add(slug);
+    const resto = testo.split('\n').slice(1).join('\n').trim();
+    out.push({
+      slug, date: data, when_it: whenIt || fmtIt.format(new Date(p.created_time)), place: '', title_it: titolo, title_en: titolo,
+      blocks_it: resto ? resto.split(/\n{2,}/).map((x) => ['p', x]) : [],
+      images: foto, videos: [],
+      en: { when: whenEn || fmtEn.format(new Date(p.created_time)), blocks: [] },
+      fbLink: p.permalink_url || `https://www.facebook.com/${p.id}`,
+      fbId: p.id,
+    });
+  }
+  return out;
 }
 
 // ---- cache + aggiornamento periodico ----
