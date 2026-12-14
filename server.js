@@ -93,6 +93,14 @@ function applicaAlbum(eventi) {
 facebook.onAggiornamento(applicaAlbum);
 app.applicaAlbum = applicaAlbum; // per i test
 
+// pagine che dipendono dagli eventi: al primo avvio aspetta gli album (max 25 s) invece di mostrare quelli vecchi
+const PAGINE_EVENTI = /^\/($|en\/?$|eventi|en\/events|sitemap\.xml$)/;
+app.use(async (req, res, next) => {
+  if (!fb && (req.method === 'GET' || req.method === 'HEAD') && PAGINE_EVENTI.test(req.path)) {
+    await facebook.attendiPrimoCaricamento(25000);
+  }
+  next();
+});
 app.use((req, res, next) => {
   if (!fb || (req.method !== 'GET' && req.method !== 'HEAD')) return next();
   const p = req.path.length > 1 && req.path.endsWith('/') && req.path !== '/en/' ? req.path.slice(0, -1) : req.path;

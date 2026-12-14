@@ -61,7 +61,7 @@ function analizzaNome(nome, creato) {
 async function graph(path, params = {}) {
   const u = new URL(`https://graph.facebook.com/${VER}/${path}`);
   for (const [k, v] of Object.entries({ ...params, access_token: TOKEN() })) u.searchParams.set(k, v);
-  const r = await fetch(u, { signal: AbortSignal.timeout(20000) });
+  const r = await fetch(u, { signal: AbortSignal.timeout(30000) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || j.error) {
     const e = new Error(`Graph API ${r.status}: ${j.error ? `${j.error.code} ${j.error.message}` : 'risposta non valida'}`);
@@ -75,7 +75,7 @@ async function tutte(path, params) {
   for (;;) {
     out.push(...(j.data || []));
     if (!j.paging || !j.paging.next) break;
-    const r = await fetch(j.paging.next, { signal: AbortSignal.timeout(20000) });
+    const r = await fetch(j.paging.next, { signal: AbortSignal.timeout(30000) });
     j = await r.json();
     if (j.error) throw new Error(`Graph API paging: ${j.error.message}`);
   }
@@ -94,9 +94,16 @@ async function caricaAlbum() {
   const albums = await tutte(`${PAGE_ID}/albums`, { fields: 'id,name,count,type,created_time,description,link', limit: 100 });
   const eventi = [];
   const usati = new Set();
-  for (const a of albums) {
-    if (a.type && a.type !== 'normal') continue; // esclude foto profilo, copertina, ecc.
-    const foto = await tutte(`${a.id}/photos`, { fields: 'id,images', limit: 100 });
+  const validi = albums.filter((a) => !a.type || a.type === 'normal'); // esclude foto profilo, copertina, ecc.
+  // foto di più album in parallelo (4 alla volta), pagine da 50 per non superare i limiti della Graph API
+  const fotoPer = new Map();
+  for (let i = 0; i < validi.length; i += 4) {
+    const gruppo = validi.slice(i, i + 4);
+    const risultati = await Promise.all(gruppo.map((a) => tutte(`${a.id}/photos`, { fields: 'id,images', limit: 50 })));
+    gruppo.forEach((a, k) => fotoPer.set(a.id, risultati[k]));
+  }
+  for (const a of validi) {
+    const foto = fotoPer.get(a.id) || [];
     if (!foto.length) continue;
     const { date, whenIt, whenEn, titolo } = analizzaNome(a.name || '', a.created_time);
     let slug = slugify(`${titolo} ${date.slice(0, 7)}`.trim());
@@ -118,24 +125,41 @@ async function caricaAlbum() {
 // ---- cache + aggiornamento periodico ----
 let stato = { eventi: null, aggiornato: null, errore: null };
 const ascoltatori = [];
+let inCorso = null;
+let ritenta = null;
 async function aggiorna() {
   if (!TOKEN()) { stato.errore = 'META_PAGE_ACCESS_TOKEN mancante'; return stato; }
-  try {
-    const eventi = await caricaAlbum();
-    stato = { eventi, aggiornato: new Date(), errore: null };
-    for (const f of ascoltatori) f(eventi);
-  } catch (e) {
-    stato.errore = e.message;
-    const istruzioni = [190, 10, 200].includes(e.code)
-      ? 'Il token della pagina Facebook è scaduto o non ha i permessi: rigenerare il Page Access Token (pages_read_engagement) e aggiornare META_PAGE_ACCESS_TOKEN su Railway.'
-      : 'Il sito continua a mostrare gli ultimi album letti correttamente.';
-    alert('album-facebook', e, { istruzioni });
-  }
-  return stato;
+  if (inCorso) return inCorso;
+  inCorso = (async () => {
+    try {
+      const eventi = await caricaAlbum();
+      stato = { eventi, aggiornato: new Date(), errore: null };
+      for (const f of ascoltatori) f(eventi);
+    } catch (e) {
+      stato.errore = e.message;
+      const istruzioni = [190, 10, 200].includes(e.code)
+        ? 'Il token della pagina Facebook è scaduto o non ha i permessi: rigenerare il Page Access Token (pages_read_engagement) e aggiornare META_PAGE_ACCESS_TOKEN su Railway.'
+        : 'Nuovo tentativo tra 5 minuti. Intanto il sito mostra gli ultimi album letti correttamente.';
+      alert('album-facebook', e, { istruzioni });
+      clearTimeout(ritenta);
+      ritenta = setTimeout(aggiorna, 5 * 60 * 1000);
+      ritenta.unref();
+    } finally {
+      inCorso = null;
+    }
+    return stato;
+  })();
+  return inCorso;
+}
+// attende il primo caricamento (massimo `ms`), per non mostrare gli eventi di ripiego ai primi visitatori
+async function attendiPrimoCaricamento(ms) {
+  if (stato.eventi || !TOKEN()) return;
+  const p = inCorso || aggiorna();
+  await Promise.race([p, new Promise((r) => setTimeout(r, ms))]);
 }
 function avvia() {
   aggiorna();
   setInterval(aggiorna, OGNI_MS).unref();
 }
 
-module.exports = { avvia, aggiorna, onAggiornamento: (f) => ascoltatori.push(f), stato: () => stato, analizzaNome, slugify };
+module.exports = { avvia, aggiorna, attendiPrimoCaricamento, onAggiornamento: (f) => ascoltatori.push(f), stato: () => stato, analizzaNome, slugify };
