@@ -132,8 +132,8 @@ async function caricaAlbum() {
 const MIN_FOTO = 5;
 async function eventiDaiPost(usati) {
   const j = await graph(`${PAGE_ID}/posts`, {
-    fields: 'id,message,created_time,permalink_url,attachments{type,media,subattachments.limit(100){type,media}}',
-    limit: 50,
+    fields: 'id,message,created_time,permalink_url,attachments{type,subattachments.limit(100){type,media}}',
+    limit: 10, // richieste più grandi vengono rifiutate da Facebook ("reduce the amount of data")
   });
   const out = [];
   console.log(`[FB] post letti: ${(j.data || []).length}; primi: ${(j.data || []).slice(0, 3).map((p) => {
