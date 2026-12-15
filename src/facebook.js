@@ -121,7 +121,7 @@ async function caricaAlbum() {
   }
   // post con tante foto (pubblicati come post e non come album): diventano eventi anche loro
   try {
-    for (const ev of await eventiDaiPost(usati)) eventi.push(ev);
+    for (const ev of await eventiDaiPost(usati, new Set(validi.map((a) => a.id)))) eventi.push(ev);
   } catch (e) {
     alert('post-facebook', e, { istruzioni: 'Gli album vengono mostrati comunque; mancano solo i post con foto.' });
   }
@@ -130,9 +130,9 @@ async function caricaAlbum() {
 
 // Post della pagina con almeno MIN_FOTO foto: il titolo è la prima riga del testo del post
 const MIN_FOTO = 5;
-async function eventiDaiPost(usati) {
+async function eventiDaiPost(usati, idAlbum) {
   const j = await graph(`${PAGE_ID}/posts`, {
-    fields: 'id,message,created_time,permalink_url,attachments{type,subattachments.limit(100){type,media}}',
+    fields: 'id,message,created_time,permalink_url,attachments{type,target,subattachments.limit(100){type,media}}',
     limit: 10, // richieste più grandi vengono rifiutate da Facebook ("reduce the amount of data")
   });
   const out = [];
@@ -146,6 +146,8 @@ async function eventiDaiPost(usati) {
     const foto = sub.filter((x) => x.type === 'photo' && x.media && x.media.image).map((x) => ({ t: x.media.image.src, f: x.media.image.src }));
     if (foto.length < MIN_FOTO) continue;
     const testo = (p.message || '').trim();
+    // post creato da Facebook quando si carica un album già mostrato, o post senza testo: si salta
+    if ((att.target && idAlbum.has(String(att.target.id))) || !testo) continue;
     const prima = testo.split('\n')[0].trim() || 'Foto';
     const { date, whenIt, whenEn, titolo } = analizzaNome(prima, p.created_time);
     const data = date || p.created_time.slice(0, 10);
